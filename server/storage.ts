@@ -1,11 +1,10 @@
 import { db } from "./db";
 import {
-  users,
   wallets,
   blocks,
   transactions,
+  users as authUsers, // Import the Replit Auth table we are aliasing/using
   type User,
-  type InsertUser,
   type Wallet,
   type Block,
   type Transaction,
@@ -15,14 +14,12 @@ import { eq, desc, sql, and, or } from "drizzle-orm";
 
 export interface IStorage {
   // User & Auth
-  getUser(id: number): Promise<User | undefined>;
-  getUserByUsername(username: string): Promise<User | undefined>;
-  createUser(user: InsertUser): Promise<User>;
-
+  getUser(id: string): Promise<User | undefined>;
+  
   // Wallet
-  getWallet(userId: number): Promise<Wallet | undefined>;
+  getWalletByUserId(userId: string): Promise<Wallet | undefined>;
   getWalletByAddress(address: string): Promise<Wallet | undefined>;
-  createWallet(userId: number, address: string, encryptedKey: string): Promise<Wallet>;
+  createWallet(userId: string, address: string, encryptedKey: string): Promise<Wallet>;
   updateWalletBalance(address: string, delta: number): Promise<void>;
 
   // Chain Data
@@ -35,30 +32,22 @@ export interface IStorage {
   createTransaction(tx: Partial<Transaction>): Promise<Transaction>;
   getTransactionsByAddress(address: string): Promise<Transaction[]>;
   getRecentTransactions(limit: number): Promise<Transaction[]>;
-  
-  // Stats
-  getChainStats(): Promise<ChainStats>;
 }
 
 export class DatabaseStorage implements IStorage {
-  // User
-  async getUser(id: number): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.id, id));
-    return user;
-  }
-
-  async getUserByUsername(username: string): Promise<User | undefined> {
-    const [user] = await db.select().from(users).where(eq(users.username, username));
-    return user;
-  }
-
-  async createUser(insertUser: InsertUser): Promise<User> {
-    const [user] = await db.insert(users).values(insertUser).returning();
+  // User (from Replit Auth table)
+  async getUser(id: string): Promise<User | undefined> {
+    // Note: 'users' here refers to the table from shared/models/auth.ts
+    // We need to import it properly in schema.ts or here.
+    // Assuming schema.ts exports `users` as `authUsers` or similar.
+    // Wait, in the previous `write` to `shared/schema.ts`, I imported `users as authUsers`.
+    // I need to use `authUsers` here.
+    const [user] = await db.select().from(authUsers).where(eq(authUsers.id, id));
     return user;
   }
 
   // Wallet
-  async getWallet(userId: number): Promise<Wallet | undefined> {
+  async getWalletByUserId(userId: string): Promise<Wallet | undefined> {
     const [wallet] = await db.select().from(wallets).where(eq(wallets.userId, userId));
     return wallet;
   }
@@ -68,7 +57,7 @@ export class DatabaseStorage implements IStorage {
     return wallet;
   }
 
-  async createWallet(userId: number, address: string, encryptedKey: string): Promise<Wallet> {
+  async createWallet(userId: string, address: string, encryptedKey: string): Promise<Wallet> {
     const [wallet] = await db.insert(wallets).values({
       userId,
       address,
@@ -95,7 +84,6 @@ export class DatabaseStorage implements IStorage {
   }
 
   async createBlock(block: Partial<Block>): Promise<Block> {
-    // Force required fields for TS
     const newBlock = await db.insert(blocks).values(block as any).returning();
     return newBlock[0];
   }
@@ -126,23 +114,6 @@ export class DatabaseStorage implements IStorage {
     return await db.select().from(transactions)
       .orderBy(desc(transactions.timestamp))
       .limit(limit);
-  }
-
-  // Stats
-  async getChainStats(): Promise<ChainStats> {
-    const lastBlock = await this.getLastBlock();
-    const [txCount] = await db.select({ count: sql<number>`count(*)` }).from(transactions);
-    
-    // Calculate circulating supply (sum of all wallet balances)
-    const [supply] = await db.select({ sum: sql<number>`sum(${wallets.balance})` }).from(wallets);
-
-    return {
-      height: lastBlock?.height || 0,
-      circulatingSupply: supply?.sum || 0,
-      transactionCount: Number(txCount?.count || 0),
-      lastBlockTime: lastBlock?.timestamp ? new Date(lastBlock.timestamp) : null,
-      tps: 0, // Calculated dynamically in memory if needed
-    };
   }
 }
 

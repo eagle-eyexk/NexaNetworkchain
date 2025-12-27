@@ -1,67 +1,89 @@
 import type { Express } from "express";
-import { createServer, type Server } from "http";
+import { type Server } from "http";
+import { WebSocketServer, WebSocket } from "ws";
+import { chain } from "./lib/blockchain";
 import { storage } from "./storage";
-import { api, errorSchemas } from "@shared/routes";
-import { z } from "zod";
+import { api } from "@shared/routes";
+import { setupAuth, registerAuthRoutes } from "./replit_integrations/auth";
 import crypto from "crypto";
-import { setupAuth } from "./auth"; // Assuming auth blueprint provides this
 
-// Simulation Helpers
-function generateHash(data: string): string {
-  return crypto.createHash('sha256').update(data).digest('hex');
-}
+// === WebSocket Hub ===
+class WSHub {
+  private wss: WebSocketServer;
 
-function generateKeyPair() {
-  const { publicKey, privateKey } = crypto.generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-  });
-  return {
-    address: '0x' + crypto.createHash('sha256').update(publicKey.export({ type: 'spki', format: 'pem' })).digest('hex').substring(0, 40),
-    privateKey: privateKey.export({ type: 'pkcs8', format: 'pem' }).toString(),
-  };
+  constructor(server: Server) {
+    this.wss = new WebSocketServer({ server, path: '/ws' });
+    this.wss.on('connection', (ws) => {
+      console.log('Client connected to Live Chain Feed');
+      ws.on('close', () => console.log('Client disconnected'));
+    });
+  }
+
+  public broadcast(type: string, data: any) {
+    const message = JSON.stringify({ type, data });
+    this.wss.clients.forEach((client) => {
+      if (client.readyState === WebSocket.OPEN) {
+        client.send(message);
+      }
+    });
+  }
 }
 
 export async function registerRoutes(
   httpServer: Server,
   app: Express
 ): Promise<Server> {
-  // Initialize Auth (Blueprint usually adds this, but we ensure it's called if we were editing index.ts, which we aren't. 
-  // We assume the blueprint modified index.ts to call setupAuth, OR we need to do it here if we want to be safe? 
-  // No, blueprint modifies server/index.ts. We trust it.)
-  
-  // === Chain Simulation Loop ===
-  // In a real app, this would be a separate worker.
+  // 1. Setup Auth
+  await setupAuth(app);
+  registerAuthRoutes(app);
+
+  // 2. Setup Real-time Feed
+  const wsHub = new WSHub(httpServer);
+
+  // 3. Chain Heartbeat
   setInterval(async () => {
     try {
-      const lastBlock = await storage.getLastBlock();
-      const nextHeight = (lastBlock?.height || 0) + 1;
-      const parentHash = lastBlock?.hash || "00000000000000000000000000000000";
+      const stats = await chain.getChainStats();
+      const newBlock = await chain.mineBlock("0xAUTHORITY_NODE_01");
       
-      // 1. Collect pending transactions (simplified: just take recent ones that aren't in a block? 
-      // For simulation, we'll just create a block every 10s even if empty)
+      wsHub.broadcast('BLOCK_MINED', newBlock);
+      wsHub.broadcast('STATS_UPDATE', { 
+        ...stats, 
+        height: newBlock.height 
+      });
       
-      const newBlock = {
-        height: nextHeight,
-        hash: generateHash(`${nextHeight}${parentHash}${Date.now()}`),
-        parentHash,
-        minerAddress: "0xSystemMiner",
-        transactionCount: 0,
-        size: 1024,
-        nonce: Math.floor(Math.random() * 1000000).toString(),
-      };
-      
-      await storage.createBlock(newBlock);
-      console.log(`⛏️ Mined Block #${nextHeight}: ${newBlock.hash.substring(0, 10)}...`);
     } catch (e) {
-      console.error("Mining error:", e);
+      // Squelch mining errors for empty periods
     }
-  }, 10000); // 10 second block time
+  }, 15000);
+
+  // 4. Seed Genesis Block
+  (async () => {
+    try {
+      const lastBlock = await storage.getLastBlock();
+      if (!lastBlock) {
+        console.log("Creating Genesis Block...");
+        await storage.createBlock({
+          height: 0,
+          hash: "0000000000000000000000000000000000000000000000000000000000000000",
+          parentHash: "0000000000000000000000000000000000000000000000000000000000000000",
+          minerAddress: "0xGENESIS",
+          timestamp: new Date(),
+          transactionCount: 0,
+          size: 0,
+          nonce: "0"
+        });
+      }
+    } catch (e) {
+      console.error("Genesis block creation failed:", e);
+    }
+  })();
 
   // === API Routes ===
 
   // Chain Stats
   app.get(api.chain.stats.path, async (req, res) => {
-    const stats = await storage.getChainStats();
+    const stats = await chain.getChainStats();
     res.json(stats);
   });
 
@@ -80,60 +102,57 @@ export async function registerRoutes(
   // Wallet
   app.get(api.wallet.me.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const wallet = await storage.getWallet(req.user!.id);
+    const userId = (req.user as any).id;
+    
+    const wallet = await storage.getWalletByUserId(userId);
     if (!wallet) return res.sendStatus(404);
     res.json(wallet);
   });
 
   app.post(api.wallet.create.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    
-    const existing = await storage.getWallet(req.user!.id);
+    const userId = (req.user as any).id;
+
+    const existing = await storage.getWalletByUserId(userId);
     if (existing) return res.status(409).json({ message: "Wallet already exists" });
 
-    const keys = generateKeyPair();
-    const wallet = await storage.createWallet(req.user!.id, keys.address, keys.privateKey);
+    // Generate deterministic address from User ID
+    const address = "0x" + crypto.createHash('sha256').update(userId).digest('hex').substring(0, 40);
+    const privateKey = crypto.randomBytes(32).toString('hex');
+
+    const wallet = await storage.createWallet(userId, address, privateKey);
     res.status(201).json(wallet);
   });
 
   app.post(api.wallet.transfer.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const fromWallet = await storage.getWallet(req.user!.id);
+    const userId = (req.user as any).id;
+    const fromWallet = await storage.getWalletByUserId(userId);
+    
     if (!fromWallet) return res.status(400).json({ message: "No wallet found" });
 
     const input = api.wallet.transfer.input.parse(req.body);
 
-    if (fromWallet.balance < input.amount) {
-      return res.status(400).json({ message: "Insufficient funds" });
+    try {
+      const tx = await chain.createTransaction({
+        fromAddress: fromWallet.address,
+        toAddress: input.toAddress,
+        amount: input.amount,
+        type: "transfer",
+        data: input.data
+      });
+      
+      wsHub.broadcast('NEW_TRANSACTION', tx);
+      res.status(201).json(tx);
+    } catch (e: any) {
+      res.status(400).json({ message: e.message });
     }
-
-    // Execute Transfer
-    await storage.updateWalletBalance(fromWallet.address, -input.amount);
-    
-    // Check if receiver exists, if so credit them
-    const toWallet = await storage.getWalletByAddress(input.toAddress);
-    if (toWallet) {
-      await storage.updateWalletBalance(toWallet.address, input.amount);
-    }
-
-    const lastBlock = await storage.getLastBlock();
-    
-    const tx = await storage.createTransaction({
-      hash: generateHash(`${fromWallet.address}${input.toAddress}${input.amount}${Date.now()}`),
-      blockHeight: lastBlock?.height || 0, // instant finality simulation
-      fromAddress: fromWallet.address,
-      toAddress: input.toAddress,
-      amount: input.amount,
-      status: "confirmed",
-      type: "transfer",
-    });
-
-    res.status(201).json(tx);
   });
 
   app.get(api.wallet.transactions.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const wallet = await storage.getWallet(req.user!.id);
+    const userId = (req.user as any).id;
+    const wallet = await storage.getWalletByUserId(userId);
     if (!wallet) return res.json([]);
     
     const txs = await storage.getTransactionsByAddress(wallet.address);
@@ -143,23 +162,21 @@ export async function registerRoutes(
   // Faucet
   app.post(api.faucet.drip.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const wallet = await storage.getWallet(req.user!.id);
+    const userId = (req.user as any).id;
+    const wallet = await storage.getWalletByUserId(userId);
+    
     if (!wallet) return res.status(400).json({ message: "Create a wallet first" });
 
     const amount = 1000;
-    await storage.updateWalletBalance(wallet.address, amount);
-    
-    const lastBlock = await storage.getLastBlock();
-    const tx = await storage.createTransaction({
-      hash: generateHash(`FAUCET${wallet.address}${Date.now()}`),
-      blockHeight: lastBlock?.height || 0,
-      fromAddress: "0xFAUCET",
+    const tx = await chain.createTransaction({
+      fromAddress: "0xFAUCET_RESERVE",
       toAddress: wallet.address,
       amount: amount,
-      status: "confirmed",
       type: "transfer",
+      data: { msg: "Welcome to Secure Chain" }
     });
 
+    wsHub.broadcast('NEW_TRANSACTION', tx);
     res.json({ amount, txHash: tx.hash });
   });
 

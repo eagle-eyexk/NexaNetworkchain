@@ -1,23 +1,22 @@
-import { pgTable, text, serial, integer, boolean, timestamp, jsonb, bigint } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, integer, boolean, timestamp, jsonb, bigint, varchar } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
 import { relations } from "drizzle-orm";
+import { users as authUsers } from "./models/auth"; // Import Replit Auth users
+
+// Re-export auth users for use in other files
+export { users } from "./models/auth";
 
 // === TABLE DEFINITIONS ===
 
-// Users (Linked to Replit Auth)
-export const users = pgTable("users", {
-  id: serial("id").primaryKey(),
-  username: text("username").notNull().unique(),
-  email: text("email"),
-  createdAt: timestamp("created_at").defaultNow(),
-  isAdmin: boolean("is_admin").default(false),
-});
+// We use the Replit Auth 'users' table as the source of truth.
+// We DO NOT define a separate 'users' table here to avoid conflict.
+// Instead, we reference authUsers.
 
 // Wallets (The "Sovereign Identity" on chain)
 export const wallets = pgTable("wallets", {
   id: serial("id").primaryKey(),
-  userId: integer("user_id").references(() => users.id),
+  userId: varchar("user_id").references(() => authUsers.id).notNull(), // Link to Replit Auth User ID
   address: text("address").notNull().unique(), // Public Key / Address
   encryptedKey: text("encrypted_key").notNull(), // Private Key (Simulation)
   balance: bigint("balance", { mode: "number" }).default(0).notNull(), // SEC Balance
@@ -42,7 +41,7 @@ export const blocks = pgTable("blocks", {
 export const transactions = pgTable("transactions", {
   id: serial("id").primaryKey(),
   hash: text("hash").notNull().unique(),
-  blockHeight: integer("block_height").references(() => blocks.height),
+  blockHeight: integer("block_height"), // Optional until mined
   fromAddress: text("from_address").notNull(),
   toAddress: text("to_address").notNull(),
   amount: bigint("amount", { mode: "number" }).notNull(),
@@ -65,27 +64,21 @@ export const contracts = pgTable("contracts", {
 });
 
 // === RELATIONS ===
-export const userRelations = relations(users, ({ one }) => ({
-  wallet: one(wallets, {
-    fields: [users.id],
-    references: [wallets.userId],
-  }),
-}));
-
+// Define relations for the Auth Users if needed, but we mostly care about Wallet -> User
 export const walletRelations = relations(wallets, ({ one }) => ({
-  user: one(users, {
+  user: one(authUsers, {
     fields: [wallets.userId],
-    references: [users.id],
+    references: [authUsers.id],
   }),
 }));
 
 // === SCHEMAS ===
-export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true });
+// export const insertUserSchema = createInsertSchema(users).omit({ id: true, createdAt: true }); // No longer needed
 export const insertWalletSchema = createInsertSchema(wallets).omit({ id: true, createdAt: true, balance: true, nonce: true });
 export const insertTransactionSchema = createInsertSchema(transactions).omit({ id: true, hash: true, timestamp: true, blockHeight: true, status: true });
 
 // === TYPES ===
-export type User = typeof users.$inferSelect;
+export type User = typeof authUsers.$inferSelect; // Use Auth User type
 export type Wallet = typeof wallets.$inferSelect;
 export type Block = typeof blocks.$inferSelect;
 export type Transaction = typeof transactions.$inferSelect;
