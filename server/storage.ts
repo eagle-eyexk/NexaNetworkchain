@@ -99,8 +99,8 @@ export class DatabaseStorage implements IStorage {
 
   // Transactions
   async createTransaction(tx: Partial<Transaction>): Promise<Transaction> {
-    const [newTx] = await db.insert(transactions).values(tx as any).returning();
-    return newTx[0];
+    const result = await db.insert(transactions).values(tx as any).returning();
+    return result[0];
   }
 
   async getTransactionsByAddress(address: string): Promise<Transaction[]> {

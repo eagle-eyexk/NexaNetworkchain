@@ -13,11 +13,14 @@ import Dashboard from "./pages/Dashboard";
 import WalletPage from "./pages/Wallet";
 import Explorer from "./pages/Explorer";
 import Nodes from "./pages/Nodes";
+import Security from "./pages/Security";
+import MEVAnalyzerPage from "./pages/MEVAnalyzer";
+import RiskScorerPage from "./pages/RiskScorer";
+import EventStreamPage from "./pages/EventStream";
 import NotFound from "./pages/not-found";
 
 function ProtectedRoute({ component: Component }: { component: React.ComponentType }) {
   const { user, isLoading } = useAuth();
-  const [, setLocation] = useLocation();
 
   useEffect(() => {
     if (!isLoading && !user) {
@@ -25,10 +28,19 @@ function ProtectedRoute({ component: Component }: { component: React.ComponentTy
     }
   }, [user, isLoading]);
 
+  // Auto-provision wallet on login
+  useEffect(() => {
+    if (user) {
+      fetch("/api/wallet/autoprovision", { method: "POST", credentials: "include" })
+        .catch(() => {});
+    }
+  }, [user]);
+
   if (isLoading) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center">
+      <div className="min-h-screen bg-black flex items-center justify-center flex-col gap-4">
         <Loader2 className="w-10 h-10 text-primary animate-spin" />
+        <div className="font-mono text-xs text-muted-foreground animate-pulse">AUTHENTICATING_IDENTITY...</div>
       </div>
     );
   }
@@ -46,6 +58,10 @@ function Router() {
         <Route path="/wallet" component={() => <ProtectedRoute component={WalletPage} />} />
         <Route path="/explorer" component={() => <ProtectedRoute component={Explorer} />} />
         <Route path="/nodes" component={() => <ProtectedRoute component={Nodes} />} />
+        <Route path="/security" component={() => <ProtectedRoute component={Security} />} />
+        <Route path="/mev" component={() => <ProtectedRoute component={MEVAnalyzerPage} />} />
+        <Route path="/risk" component={() => <ProtectedRoute component={RiskScorerPage} />} />
+        <Route path="/events" component={() => <ProtectedRoute component={EventStreamPage} />} />
         <Route component={NotFound} />
       </Switch>
     </Layout>

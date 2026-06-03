@@ -182,7 +182,7 @@ function TransactionHistory() {
         {!transactions?.length ? (
           <div className="text-center text-muted-foreground py-10">No records found</div>
         ) : (
-          transactions.map((tx) => {
+          transactions.map((tx: any) => {
             const isIncoming = tx.toAddress === wallet?.address;
             return (
               <div key={tx.hash} className="bg-black/20 p-3 rounded border border-white/5 hover:bg-white/5 transition-colors">
