@@ -2,8 +2,9 @@ import { Link, useLocation } from "wouter";
 import {
   LayoutDashboard, Wallet, Boxes, Server,
   Shield, TrendingUp, Target, Activity,
-  LogOut, Hexagon, ChevronDown, ChevronRight
+  LogOut, ChevronDown
 } from "lucide-react";
+import owlLogo from "@assets/owl-eye-logo.png";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { useChainStats } from "@/hooks/use-chain";
@@ -41,12 +42,14 @@ export default function Layout({ children }: { children: React.ReactNode }) {
       {/* Top Bar */}
       <header className="h-14 border-b border-white/5 bg-black/60 backdrop-blur-md flex items-center justify-between px-4 md:px-6 sticky top-0 z-50">
         <div className="flex items-center gap-3">
-          <div className="text-primary animate-pulse-slow">
-            <Hexagon className="w-7 h-7 fill-primary/20" strokeWidth={1.5} />
-          </div>
+          <img
+            src={owlLogo}
+            alt="Owl Eye"
+            className="w-9 h-9 rounded-full object-cover ring-1 ring-primary/30"
+          />
           <div>
-            <h1 className="text-base font-bold font-mono tracking-widest leading-none">SECURE_CHAIN</h1>
-            <span className="text-[9px] text-muted-foreground tracking-[0.2em] uppercase">Ethical Security Lab</span>
+            <h1 className="text-base font-bold font-mono tracking-widest leading-none">OWL_EYE</h1>
+            <span className="text-[9px] text-muted-foreground tracking-[0.2em] uppercase">Precision · Power · Principle</span>
           </div>
         </div>
 
