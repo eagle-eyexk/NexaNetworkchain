@@ -29,18 +29,31 @@ export class Blockchain {
     };
   }
 
+  // System addresses that bypass normal sender validation (faucet, genesis, authority)
+  private readonly SYSTEM_ADDRESSES = new Set([
+    "0xFAUCET_RESERVE",
+    "0xGENESIS",
+    "0xAUTHORITY_NODE_01",
+  ]);
+
   public async createTransaction(txData: InsertTransaction): Promise<Transaction> {
-    // 1. Validate Balance (Double Spend Check)
-    const [senderWallet] = await db.select().from(wallets).where(eq(wallets.address, txData.fromAddress));
-    if (!senderWallet) throw new Error("Sender wallet not found");
-    if (senderWallet.balance < txData.amount) throw new Error("Insufficient funds");
+    const isSystemSender = this.SYSTEM_ADDRESSES.has(txData.fromAddress);
+
+    // 1. Validate Balance (Double Spend Check) — skip for system addresses
+    if (!isSystemSender) {
+      const [senderWallet] = await db.select().from(wallets).where(eq(wallets.address, txData.fromAddress));
+      if (!senderWallet) throw new Error("Sender wallet not found");
+      if (senderWallet.balance < txData.amount) throw new Error("Insufficient funds");
+    }
 
     // 2. Execute State Change (Atomic)
     return await db.transaction(async (tx) => {
-      // Deduct from sender
-      await tx.update(wallets)
-        .set({ balance: sql`${wallets.balance} - ${txData.amount}`, nonce: sql`${wallets.nonce} + 1` })
-        .where(eq(wallets.address, txData.fromAddress));
+      // Deduct from sender (skip for system addresses — they have no DB wallet)
+      if (!isSystemSender) {
+        await tx.update(wallets)
+          .set({ balance: sql`${wallets.balance} - ${txData.amount}`, nonce: sql`${wallets.nonce} + 1` })
+          .where(eq(wallets.address, txData.fromAddress));
+      }
 
       // Credit to receiver
       const [receiverWallet] = await tx.select().from(wallets).where(eq(wallets.address, txData.toAddress));

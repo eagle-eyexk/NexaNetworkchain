@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { insertUserSchema, insertTransactionSchema, transactions, blocks, wallets, contracts } from './schema';
+import { insertTransactionSchema, transactions, blocks, wallets, contracts } from './schema';
 
 export const errorSchemas = {
   validation: z.object({

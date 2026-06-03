@@ -1,0 +1,1258 @@
+```python
+#!/usr/bin/env python3
+"""
+╔══════════════════════════════════════════════════════════════╗
+║   NEXA Pay — Local Security Testing & Hardening Suite       ║
+║   Authorized Local Use Only — Defensive Security           ║
+║   All Workers Automated — Memory Grid Active                ║
+╚══════════════════════════════════════════════════════════════╝
+"""
+
+import hashlib
+import os
+import sys
+import json
+import time
+import socket
+import struct
+import ipaddress
+import platform
+import subprocess
+import re
+import math
+import secrets
+import string
+import sqlite3
+import ssl
+import threading
+import queue
+from pathlib import Path
+from typing import Dict, List, Tuple, Optional, Any, Set
+from dataclasses import dataclass, field
+from enum import Enum, auto
+from concurrent.futures import ThreadPoolExecutor, ProcessPoolExecutor, as_completed
+from collections import OrderedDict, defaultdict, deque
+from datetime import datetime, timedelta
+import logging
+
+# Configure logging
+logging.basicConfig(level=logging.INFO, format='%(asctime)s - %(levelname)s - %(message)s')
+logger = logging.getLogger(__name__)
+
+# ═══════════════════════════════════════════════════════════════
+# CONFIGURATION
+# ═══════════════════════════════════════════════════════════════
+
+class SecurityConfig:
+    """Configuration for local security testing."""
+    
+    # Test scope - ONLY LOCAL SYSTEM
+    LOCAL_HOST = "127.0.0.1"
+    LOCAL_NETWORK = "127.0.0.0/8"
+    
+    # Test directories (create if not exist)
+    TEST_DIR = Path.home() / ".nexa-security-test"
+    REPORT_DIR = TEST_DIR / "reports"
+    SAMPLE_DIR = TEST_DIR / "samples"
+    LOG_DIR = TEST_DIR / "logs"
+    
+    # Password policy for testing
+    MIN_PASSWORD_LENGTH = 12
+    PASSWORD_COMPLEXITY = {
+        "uppercase": True,
+        "lowercase": True,
+        "digits": True,
+        "special": True,
+    }
+    
+    # Network test ports (local only)
+    COMMON_PORTS = [22, 80, 443, 3306, 5432, 6379, 8080, 8443, 27017]
+    
+    # Hash algorithms to test
+    HASH_ALGORITHMS = ["md5", "sha1", "sha256", "sha512", "bcrypt", "argon2"]
+    
+    @classmethod
+    def setup(cls):
+        """Create test directories."""
+        for directory in [cls.TEST_DIR, cls.REPORT_DIR, cls.SAMPLE_DIR, cls.LOG_DIR]:
+            directory.mkdir(parents=True, exist_ok=True)
+
+
+# ═══════════════════════════════════════════════════════════════
+# MEMORY GRID FOR FINDINGS
+# ═══════════════════════════════════════════════════════════════
+
+class SecurityMemoryGrid:
+    """In-memory storage for security findings with O(1) queries."""
+    
+    def __init__(self):
+        self.findings: OrderedDict[str, 'SecurityFinding'] = OrderedDict()
+        self.by_severity: Dict[str, List[str]] = defaultdict(list)
+        self.by_category: Dict[str, List[str]] = defaultdict(list)
+        self.by_target: Dict[str, List[str]] = defaultdict(list)
+        self._lock = threading.RLock()
+    
+    def store(self, finding: 'SecurityFinding') -> str:
+        """Store finding with indexing."""
+        with self._lock:
+            fid = finding.id
+            self.findings[fid] = finding
+            self.by_severity[finding.severity].append(fid)
+            self.by_category[finding.category].append(fid)
+            self.by_target[finding.target].append(fid)
+            return fid
+    
+    def query(self, **filters) -> List['SecurityFinding']:
+        """Query findings."""
+        with self._lock:
+            if 'severity' in filters:
+                ids = self.by_severity.get(filters['severity'], [])
+                return [self.findings[fid] for fid in ids if fid in self.findings]
+            if 'category' in filters:
+                ids = self.by_category.get(filters['category'], [])
+                return [self.findings[fid] for fid in ids if fid in self.findings]
+            return list(self.findings.values())
+    
+    def get_stats(self) -> Dict[str, Any]:
+        """Get statistics."""
+        with self._lock:
+            return {
+                "total_findings": len(self.findings),
+                "by_severity": {k: len(v) for k, v in self.by_severity.items()},
+                "by_category": {k: len(v) for k, v in self.by_category.items()},
+            }
+
+
+@dataclass
+class SecurityFinding:
+    """A security finding from local testing."""
+    id: str
+    category: str
+    severity: str
+    target: str
+    description: str
+    evidence: Dict[str, Any] = field(default_factory=dict)
+    recommendation: str = ""
+    timestamp: float = field(default_factory=time.time)
+    
+    def to_dict(self) -> Dict:
+        return {
+            "id": self.id,
+            "category": self.category,
+            "severity": self.severity,
+            "target": self.target,
+            "description": self.description,
+            "recommendation": self.recommendation,
+            "timestamp": self.timestamp,
+        }
+
+
+# ═══════════════════════════════════════════════════════════════
+# 1. PASSWORD STRENGTH AUDITOR
+# ═══════════════════════════════════════════════════════════════
+
+class PasswordStrengthAuditor:
+    """
+    Tests YOUR OWN passwords against:
+    - Common password lists
+    - Pattern analysis
+    - Entropy calculation
+    - Dictionary attacks (simulated)
+    - Brute-force time estimation
+    """
+    
+    # Common weak passwords (top 100)
+    COMMON_PASSWORDS = [
+        "password", "123456", "12345678", "qwerty", "abc123",
+        "monkey", "1234567", "letmein", "trustno1", "dragon",
+        "baseball", "iloveyou", "master", "sunshine", "ashley",
+        "bailey", "shadow", "123123", "654321", "superman",
+        "qazwsx", "michael", "football", "password1", "welcome",
+    ]
+    
+    # Keyboard patterns
+    KEYBOARD_PATTERNS = [
+        "qwerty", "asdfgh", "zxcvbn", "qazwsx", "1qaz2wsx",
+        "qwertyuiop", "asdfghjkl", "zxcvbnm",
+    ]
+    
+    def __init__(self, memory: SecurityMemoryGrid):
+        self.memory = memory
+        self._password_cache: Dict[str, Dict] = {}
+    
+    def audit_password(self, password: str, label: str = "user_password") -> Dict[str, Any]:
+        """
+        Audit a single password for strength.
+        NEVER stores the actual password - only metadata.
+        """
+        if password in self._password_cache:
+            return self._password_cache[password]
+        
+        result = {
+            "label": label,
+            "length": len(password),
+            "score": 0,
+            "issues": [],
+            "crack_time_estimate": "",
+            "entropy_bits": 0,
+        }
+        
+        # Check length
+        if len(password) < 8:
+            result["issues"].append("Too short (minimum 8 characters)")
+        elif len(password) < 12:
+            result["issues"].append("Short (recommend 12+ characters)")
+            result["score"] += 10
+        else:
+            result["score"] += 25
+        
+        # Check complexity
+        has_upper = any(c.isupper() for c in password)
+        has_lower = any(c.islower() for c in password)
+        has_digit = any(c.isdigit() for c in password)
+        has_special = any(c in string.punctuation for c in password)
+        
+        complexity_count = sum([has_upper, has_lower, has_digit, has_special])
+        result["score"] += complexity_count * 15
+        
+        if complexity_count < 3:
+            result["issues"].append("Missing character types (use uppercase, lowercase, digits, AND special chars)")
+        
+        # Check against common passwords
+        if password.lower() in self.COMMON_PASSWORDS:
+            result["score"] = 0
+            result["issues"].append("Found in common password list - DO NOT USE")
+        
+        # Check keyboard patterns
+        for pattern in self.KEYBOARD_PATTERNS:
+            if pattern in password.lower():
+                result["issues"].append(f"Contains keyboard pattern: {pattern}")
+                result["score"] = max(0, result["score"] - 20)
+        
+        # Check repeated characters
+        if re.search(r'(.)\1{3,}', password):
+            result["issues"].append("Contains repeated characters")
+            result["score"] = max(0, result["score"] - 15)
+        
+        # Check sequential characters
+        sequential_patterns = [
+            "abcdef", "bcdefg", "cdefgh", "123456", "234567",
+            "abcdefg", "1234567", "987654", "qwerty",
+        ]
+        for pattern in sequential_patterns:
+            if pattern in password.lower():
+                result["issues"].append(f"Contains sequential pattern: {pattern}")
+                result["score"] = max(0, result["score"] - 20)
+        
+        # Calculate entropy
+        charset_size = 0
+        if has_lower: charset_size += 26
+        if has_upper: charset_size += 26
+        if has_digit: charset_size += 10
+        if has_special: charset_size += 32
+        
+        if charset_size > 0:
+            result["entropy_bits"] = math.log2(charset_size ** len(password))
+        else:
+            result["entropy_bits"] = 0
+        
+        # Estimate crack time (assuming 1 billion guesses/second)
+        if result["entropy_bits"] > 0:
+            combinations = 2 ** result["entropy_bits"]
+            seconds = combinations / 1_000_000_000
+            
+            if seconds < 60:
+                result["crack_time_estimate"] = f"{seconds:.0f} seconds — INSTANTLY CRACKABLE"
+            elif seconds < 3600:
+                result["crack_time_estimate"] = f"{seconds/60:.1f} minutes"
+            elif seconds < 86400:
+                result["crack_time_estimate"] = f"{seconds/3600:.1f} hours"
+            elif seconds < 31536000:
+                result["crack_time_estimate"] = f"{seconds/86400:.0f} days"
+            elif seconds < 3153600000:
+                result["crack_time_estimate"] = f"{seconds/31536000:.0f} years"
+            else:
+                result["crack_time_estimate"] = "Centuries — very strong"
+        
+        # Clamp score
+        result["score"] = max(0, min(100, result["score"]))
+        
+        # Generate recommendation
+        if result["score"] >= 80:
+            result["recommendation"] = "Strong password — good job!"
+        elif result["score"] >= 60:
+            result["recommendation"] = "Good password, but could be stronger. Add more character types or length."
+        elif result["score"] >= 40:
+            result["recommendation"] = "Weak password. Increase length and add special characters."
+        else:
+            result["recommendation"] = "VERY WEAK — change immediately! Use 12+ random characters."
+        
+        # Store finding if weak
+        if result["score"] < 60:
+            severity = "HIGH" if result["score"] < 30 else "MEDIUM"
+            finding = SecurityFinding(
+                id=f"password-audit-{label}-{int(time.time())}",
+                category="password_strength",
+                severity=severity,
+                target=label,
+                description=f"Weak password detected: {', '.join(result['issues'])}",
+                evidence={"score": result["score"], "entropy": result["entropy_bits"]},
+                recommendation=result["recommendation"],
+            )
+            self.memory.store(finding)
+        
+        # Cache result (without password)
+        self._password_cache[password] = result
+        return result
+    
+    def audit_password_file(self, filepath: str) -> Dict[str, Any]:
+        """Audit a file of passwords (one per line)."""
+        results = {}
+        try:
+            with open(filepath, 'r') as f:
+                passwords = [line.strip() for line in f if line.strip()]
+            
+            for i, password in enumerate(passwords):
+                results[f"line_{i+1}"] = self.audit_password(password, f"file_line_{i+1}")
+            
+            return {
+                "total": len(passwords),
+                "strong": sum(1 for r in results.values() if r["score"] >= 80),
+                "weak": sum(1 for r in results.values() if r["score"] < 60),
+                "results": results,
+            }
+        except FileNotFoundError:
+            return {"error": f"File not found: {filepath}"}
+    
+    def generate_strong_password(self, length: int = 20) -> str:
+        """Generate a cryptographically strong password."""
+        alphabet = string.ascii_letters + string.digits + "!@#$%^&*()_+-=[]{}|;:,.<>?"
+        return ''.join(secrets.choice(alphabet) for _ in range(length))
+    
+    def audit_system_passwords(self) -> Dict[str, Any]:
+        """Audit password hashes from local system (Linux shadow file or macOS)."""
+        results = {"platform": platform.system(), "findings": []}
+        
+        system = platform.system()
+        
+        if system == "Linux":
+            # Check /etc/shadow readability (requires root)
+            shadow_file = "/etc/shadow"
+            if os.path.exists(shadow_file):
+                try:
+                    with open(shadow_file, 'r') as f:
+                        for line in f:
+                            parts = line.strip().split(':')
+                            if len(parts) >= 2 and parts[1] and parts[1] not in ['*', '!', '!!']:
+                                username = parts[0]
+                                hash_value = parts[1]
+                                
+                                # Analyze hash type
+                                hash_type = self._identify_hash(hash_value)
+                                
+                                finding = SecurityFinding(
+                                    id=f"system-password-{username}-{int(time.time())}",
+                                    category="system_password",
+                                    severity="MEDIUM" if hash_type in ["md5", "sha256"] else "LOW",
+                                    target=f"User: {username}",
+                                    description=f"Password hash found: {hash_type}",
+                                    evidence={"hash_type": hash_type},
+                                    recommendation="Ensure password is strong and hash is bcrypt/argon2" if hash_type in ["md5", "sha256"] else "",
+                                )
+                                self.memory.store(finding)
+                                results["findings"].append(finding.to_dict())
+                except PermissionError:
+                    results["findings"].append({"error": "Permission denied. Run with sudo to check system passwords."})
+        
+        return results
+    
+    def _identify_hash(self, hash_value: str) -> str:
+        """Identify hash algorithm from hash prefix."""
+        if hash_value.startswith("$2a$") or hash_value.startswith("$2b$") or hash_value.startswith("$2y$"):
+            return "bcrypt"
+        elif hash_value.startswith("$6$"):
+            return "sha512"
+        elif hash_value.startswith("$5$"):
+            return "sha256"
+        elif hash_value.startswith("$1$"):
+            return "md5"
+        elif hash_value.startswith("$argon2"):
+            return "argon2"
+        else:
+            return "unknown"
+
+
+# ═══════════════════════════════════════════════════════════════
+# 2. LOCAL NETWORK CONFIGURATION AUDITOR
+# ═══════════════════════════════════════════════════════════════
+
+class LocalNetworkAuditor:
+    """
+    Audits YOUR OWN local network configuration.
+    Checks open ports, services, and misconfigurations.
+    ONLY scans localhost and explicitly authorized local networks.
+    """
+    
+    def __init__(self, memory: SecurityMemoryGrid):
+        self.memory = memory
+    
+    def scan_local_ports(self, host: str = "127.0.0.1", ports: List[int] = None) -> List[Dict]:
+        """
+        Scan open ports on LOCALHOST ONLY.
+        This checks YOUR OWN machine, not external targets.
+        """
+        if ports is None:
+            ports = SecurityConfig.COMMON_PORTS
+        
+        results = []
+        
+        for port in ports:
+            try:
+                sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+                sock.settimeout(1)
+                result = sock.connect_ex((host, port))
+                sock.close()
+                
+                service = self._get_service_name(port)
+                
+                if result == 0:
+                    results.append({
+                        "port": port,
+                        "status": "OPEN",
+                        "service": service,
+                        "risk": self._assess_port_risk(port),
+                    })
+            except Exception as e:
+                logger.debug(f"Error scanning port {port}: {e}")
+        
+        # Store findings for high-risk ports
+        for result in results:
+            if result["risk"] == "HIGH":
+                finding = SecurityFinding(
+                    id=f"port-scan-{host}-{result['port']}-{int(time.time())}",
+                    category="network_ports",
+                    severity="MEDIUM",
+                    target=f"{host}:{result['port']}",
+                    description=f"Open port detected: {result['service']} on port {result['port']}",
+                    evidence=result,
+                    recommendation=f"Close port {result['port']} if not needed, or restrict to localhost only",
+                )
+                self.memory.store(finding)
+        
+        return results
+    
+    def _get_service_name(self, port: int) -> str:
+        """Get common service name for a port."""
+        services = {
+            22: "SSH", 80: "HTTP", 443: "HTTPS",
+            3306: "MySQL", 5432: "PostgreSQL", 6379: "Redis",
+            8080: "HTTP-Alt", 8443: "HTTPS-Alt", 27017: "MongoDB",
+            21: "FTP", 23: "Telnet", 25: "SMTP", 53: "DNS",
+            110: "POP3", 143: "IMAP", 993: "IMAPS", 995: "POP3S",
+            3389: "RDP", 5900: "VNC",
+        }
+        return services.get(port, "Unknown")
+    
+    def _assess_port_risk(self, port: int) -> str:
+        """Assess risk level of an open port."""
+        high_risk = [21, 23, 3389, 5900, 6379, 27017]  # FTP, Telnet, RDP, VNC, Redis, MongoDB
+        medium_risk = [22, 3306, 5432, 8080]
+        
+        if port in high_risk:
+            return "HIGH"
+        elif port in medium_risk:
+            return "MEDIUM"
+        return "LOW"
+    
+    def check_firewall_status(self) -> Dict[str, Any]:
+        """Check local firewall configuration."""
+        system = platform.system()
+        result = {"platform": system, "firewall_active": False, "details": []}
+        
+        try:
+            if system == "Linux":
+                # Check ufw
+                ufw_result = subprocess.run(["ufw", "status"], capture_output=True, text=True, timeout=5)
+                result["details"].append({"type": "ufw", "output": ufw_result.stdout})
+                result["firewall_active"] = "active" in ufw_result.stdout.lower()
+                
+                # Check iptables
+                iptables_result = subprocess.run(["iptables", "-L", "-n"], capture_output=True, text=True, timeout=5)
+                if "Chain INPUT" in iptables_result.stdout:
+                    result["details"].append({"type": "iptables", "status": "configured"})
+            
+            elif system == "Darwin":  # macOS
+                pf_result = subprocess.run(["sudo", "pfctl", "-s", "info"], capture_output=True, text=True, timeout=5)
+                result["details"].append({"type": "pf", "output": pf_result.stdout})
+                result["firewall_active"] = "Enabled" in pf_result.stdout
+            
+            elif system == "Windows":
+                netsh_result = subprocess.run(["netsh", "advfirewall", "show", "allprofiles"], 
+                                             capture_output=True, text=True, timeout=10)
+                result["details"].append({"type": "Windows Firewall", "output": netsh_result.stdout})
+                result["firewall_active"] = "ON" in netsh_result.stdout
+        
+        except (subprocess.TimeoutExpired, FileNotFoundError, PermissionError) as e:
+            result["details"].append({"error": str(e)})
+        
+        if not result["firewall_active"]:
+            finding = SecurityFinding(
+                id=f"firewall-check-{int(time.time())}",
+                category="network_configuration",
+                severity="HIGH",
+                target="localhost",
+                description="Firewall may not be active",
+                recommendation="Enable your firewall immediately",
+            )
+            self.memory.store(finding)
+        
+        return result
+    
+    def check_ssh_configuration(self) -> List[Dict]:
+        """Check local SSH configuration for security issues."""
+        findings = []
+        ssh_config_paths = ["/etc/ssh/sshd_config", "/etc/ssh/ssh_config"]
+        
+        for config_path in ssh_config_paths:
+            if os.path.exists(config_path):
+                try:
+                    with open(config_path, 'r') as f:
+                        content = f.read()
+                    
+                    # Check for security issues
+                    checks = {
+                        "PermitRootLogin": ("yes", "Root login is allowed — disable it"),
+                        "PasswordAuthentication": ("yes", "Password authentication enabled — use key-based auth"),
+                        "PermitEmptyPasswords": ("yes", "Empty passwords are allowed"),
+                        "X11Forwarding": ("yes", "X11 forwarding enabled — disable if not needed"),
+                        "Protocol": ("1", "SSH Protocol 1 is insecure — use Protocol 2 only"),
+                    }
+                    
+                    for setting, (bad_value, message) in checks.items():
+                        pattern = re.compile(rf"^\s*{setting}\s+{bad_value}", re.MULTILINE | re.IGNORECASE)
+                        if pattern.search(content):
+                            finding = SecurityFinding(
+                                id=f"ssh-config-{setting}-{int(time.time())}",
+                                category="ssh_configuration",
+                                severity="HIGH",
+                                target=config_path,
+                                description=message,
+                                recommendation=f"Set '{setting} no' in {config_path}",
+                            )
+                            self.memory.store(finding)
+                            findings.append(finding.to_dict())
+                
+                except PermissionError:
+                    findings.append({"error": f"Permission denied reading {config_path} — run with sudo"})
+        
+        return findings
+
+
+# ═══════════════════════════════════════════════════════════════
+# 3. SQL DATABASE SECURITY AUDITOR
+# ═══════════════════════════════════════════════════════════════
+
+class DatabaseSecurityAuditor:
+    """
+    Audits YOUR OWN databases for:
+    - SQL injection vulnerabilities
+    - Weak configurations
+    - Missing encryption
+    - Default credentials
+    - Excessive permissions
+    """
+    
+    def __init__(self, memory: SecurityMemoryGrid):
+        self.memory = memory
+    
+    def check_sqlite_security(self, db_path: str) -> Dict[str, Any]:
+        """Audit a SQLite database for security issues."""
+        result = {
+            "database": db_path,
+            "exists": False,
+            "encrypted": False,
+            "tables": [],
+            "findings": [],
+        }
+        
+        if not os.path.exists(db_path):
+            return {"error": f"Database not found: {db_path}"}
+        
+        result["exists"] = True
+        
+        try:
+            conn = sqlite3.connect(db_path)
+            cursor = conn.cursor()
+            
+            # Check if database is encrypted (SQLCipher check)
+            try:
+                cursor.execute("SELECT sqlcipher_export('test')")
+                result["encrypted"] = True
+            except:
+                result["encrypted"] = False
+            
+            # Get all tables
+            cursor.execute("SELECT name FROM sqlite_master WHERE type='table'")
+            tables = cursor.fetchall()
+            result["tables"] = [t[0] for t in tables]
+            
+            # Check for sensitive data patterns in table names
+            sensitive_keywords = ["password", "secret", "token", "key", "credit", "ssn", "auth"]
+            for table in result["tables"]:
+                table_lower = table.lower()
+                for keyword in sensitive_keywords:
+                    if keyword in table_lower:
+                        finding = SecurityFinding(
+                            id=f"sqlite-sensitive-{table}-{int(time.time())}",
+                            category="database_security",
+                            severity="HIGH",
+                            target=db_path,
+                            description=f"Potentially sensitive table found: '{table}'",
+                            recommendation="Encrypt database using SQLCipher or similar",
+                        )
+                        self.memory.store(finding)
+                        result["findings"].append(finding.to_dict())
+            
+            # Check each table for sensitive columns
+            for table in result["tables"]:
+                cursor.execute(f"PRAGMA table_info('{table}')")
+                columns = cursor.fetchall()
+                for col in columns:
+                    col_name = col[1].lower()
+                    for keyword in sensitive_keywords:
+                        if keyword in col_name:
+                            finding = SecurityFinding(
+                                id=f"sqlite-column-{table}-{col_name}-{int(time.time())}",
+                                category="database_security",
+                                severity="MEDIUM",
+                                target=f"{db_path}:{table}.{col_name}",
+                                description=f"Sensitive column found: '{table}.{col_name}'",
+                                recommendation="Encrypt sensitive columns or entire database",
+                            )
+                            self.memory.store(finding)
+                            result["findings"].append(finding.to_dict())
+            
+            conn.close()
+        
+        except sqlite3.Error as e:
+            result["error"] = str(e)
+        
+        if not result["encrypted"] and result["exists"]:
+            finding = SecurityFinding(
+                id=f"sqlite-unencrypted-{int(time.time())}",
+                category="database_security",
+                severity="MEDIUM",
+                target=db_path,
+                description="SQLite database is not encrypted",
+                recommendation="Use SQLCipher or encrypt sensitive data before storage",
+            )
+            self.memory.store(finding)
+            result["findings"].append(finding.to_dict())
+        
+        return result
+    
+    def test_sql_injection(self, test_strings: List[str] = None) -> Dict[str, Any]:
+        """
+        Test YOUR OWN application inputs for SQL injection patterns.
+        This is a DETECTION tool, not an exploitation tool.
+        """
+        if test_strings is None:
+            test_strings = [
+                "' OR '1'='1",
+                "' OR '1'='1' --",
+                "' UNION SELECT NULL--",
+                "'; DROP TABLE users; --",
+                "1' AND '1'='1",
+                "' OR 1=1--",
+                "admin'--",
+                "1; SELECT * FROM users",
+                "' OR 'x'='x",
+                "1' ORDER BY 1--",
+            ]
+        
+        results = []
+        
+        for test_input in test_strings:
+            # Analyze the input for SQL injection patterns
+            analysis = self._analyze_injection_pattern(test_input)
+            results.append({
+                "input": test_input,
+                "risk_score": analysis["score"],
+                "patterns_detected": analysis["patterns"],
+                "recommendation": analysis["recommendation"],
+            })
+        
+        # Store high-risk findings
+        for result in results:
+            if result["risk_score"] >= 80:
+                finding = SecurityFinding(
+                    id=f"sqli-test-{hash(result['input'])}-{int(time.time())}",
+                    category="sql_injection",
+                    severity="CRITICAL" if result["risk_score"] >= 90 else "HIGH",
+                    target="application_input",
+                    description=f"SQL injection pattern detected: {result['input'][:50]}",
+                    evidence=result,
+                    recommendation="Use parameterized queries. Never concatenate user input into SQL.",
+                )
+                self.memory.store(finding)
+        
+        return {"total_tested": len(test_strings), "results": results}
+    
+    def _analyze_injection_pattern(self, input_str: str) -> Dict:
+        """Analyze a string for SQL injection patterns."""
+        patterns_detected = []
+        score = 0
+        
+        # SQL keywords
+        sql_keywords = [
+            "SELECT", "INSERT", "UPDATE", "DELETE", "DROP", "UNION",
+            "CREATE", "ALTER", "EXEC", "EXECUTE", "DECLARE", "WHERE",
+            "FROM", "TABLE", "DATABASE", "INTO", "VALUES",
+        ]
+        
+        for keyword in sql_keywords:
+            if keyword.upper() in input_str.upper():
+                patterns_detected.append(f"SQL keyword: {keyword}")
+                score += 20
+        
+        # SQL operators
+        sql_operators = ["'", '"', ";", "--", "/*", "*/", "OR", "AND", "="]
+        for op in sql_operators:
+            if op in input_str:
+                score += 5
+        
+        # SQL functions
+        sql_functions = ["SLEEP(", "BENCHMARK(", "WAITFOR", "DELAY", "LOAD_FILE", "INTO OUTFILE"]
+        for func in sql_functions:
+            if func.upper() in input_str.upper():
+                patterns_detected.append(f"SQL function: {func}")
+                score += 30
+        
+        score = min(100, score)
+        
+        recommendation = ""
+        if score >= 80:
+            recommendation = "HIGH RISK — Use parameterized queries immediately"
+        elif score >= 50:
+            recommendation = "MEDIUM RISK — Review input validation"
+        else:
+            recommendation = "LOW RISK — Still validate all inputs"
+        
+        return {"score": score, "patterns": patterns_detected, "recommendation": recommendation}
+    
+    def audit_local_databases(self) -> Dict[str, Any]:
+        """Audit common local database locations."""
+        results = {}
+        
+        # Common SQLite database locations
+        common_paths = [
+            Path.home() / ".local" / "share",
+            Path.home() / "Library" / "Application Support",
+            Path.home() / "AppData" / "Local",
+        ]
+        
+        for base_path in common_paths:
+            if base_path.exists():
+                for db_file in base_path.rglob("*.db"):
+                    if db_file.is_file():
+                        results[str(db_file)] = self.check_sqlite_security(str(db_file))
+        
+        return results
+
+
+# ═══════════════════════════════════════════════════════════════
+# 4. LOCAL APPLICATION HASH INTEGRITY VERIFIER
+# ═══════════════════════════════════════════════════════════════
+
+class HashIntegrityVerifier:
+    """
+    Verifies file integrity using cryptographic hashes.
+    Detects tampering, corruption, or unauthorized changes.
+    """
+    
+    def __init__(self, memory: SecurityMemoryGrid):
+        self.memory = memory
+        self._hash_cache: Dict[str, str] = {}
+    
+    def compute_hash(self, filepath: str, algorithm: str = "sha256") -> Optional[str]:
+        """Compute cryptographic hash of a file."""
+        if not os.path.exists(filepath):
+            return None
+        
+        hashers = {
+            "md5": hashlib.md5,
+            "sha1": hashlib.sha1,
+            "sha256": hashlib.sha256,
+            "sha512": hashlib.sha512,
+        }
+        
+        hasher_func = hashers.get(algorithm)
+        if not hasher_func:
+            return None
+        
+        hasher = hasher_func()
+        try:
+            with open(filepath, 'rb') as f:
+                for chunk in iter(lambda: f.read(4096), b""):
+                    hasher.update(chunk)
+            return hasher.hexdigest()
+        except Exception as e:
+            logger.error(f"Error hashing {filepath}: {e}")
+            return None
+    
+    def verify_integrity(self, filepath: str, expected_hash: str, algorithm: str = "sha256") -> Dict[str, Any]:
+        """Verify file integrity against expected hash."""
+        actual_hash = self.compute_hash(filepath, algorithm)
+        
+        if actual_hash is None:
+            return {"file": filepath, "error": "File not found or unreadable"}
+        
+        matches = actual_hash.lower() == expected_hash.lower()
+        
+        result = {
+            "file": filepath,
+            "algorithm": algorithm,
+            "expected": expected_hash,
+            "actual": actual_hash,
+            "integrity_ok": matches,
+        }
+        
+        if not matches:
+            finding = SecurityFinding(
+                id=f"hash-mismatch-{filepath}-{int(time.time())}",
+                category="file_integrity",
+                severity="CRITICAL",
+                target=filepath,
+                description=f"File integrity check FAILED — file may be tampered with",
+                evidence=result,
+                recommendation="Investigate immediately. Restore from trusted backup.",
+            )
+            self.memory.store(finding)
+        
+        return result
+    
+    def monitor_directory(self, directory: str, recursive: bool = True) -> Dict[str, Any]:
+        """Monitor a directory for changes by tracking file hashes."""
+        results = {"directory": directory, "files": {}, "changes_detected": []}
+        
+        path = Path(directory)
+        if not path.exists():
+            return {"error": f"Directory not found: {directory}"}
+        
+        pattern = "**/*" if recursive else "*"
+        
+        for file_path in path.glob(pattern):
+            if file_path.is_file():
+                file_str = str(file_path)
+                current_hash = self.compute_hash(file_str)
+                
+                if file_str in self._hash_cache:
+                    if self._hash_cache[file_str] != current_hash:
+                        results["changes_detected"].append({
+                            "file": file_str,
+                            "old_hash": self._hash_cache[file_str],
+                            "new_hash": current_hash,
+                        })
+                
+                self._hash_cache[file_str] = current_hash
+                results["files"][file_str] = current_hash
+        
+        return results
+
+
+# ═══════════════════════════════════════════════════════════════
+# 5. SECURITY HARDENING RECOMMENDATION ENGINE
+# ═══════════════════════════════════════════════════════════════
+
+class SecurityHardeningEngine:
+    """
+    Generates security hardening recommendations based on all findings.
+    Provides actionable remediation steps.
+    """
+    
+    def __init__(self, memory: SecurityMemoryGrid):
+        self.memory = memory
+    
+    def generate_report(self, output_format: str = "text") -> str:
+        """Generate comprehensive security report."""
+        all_findings = self.memory.query()
+        
+        if not all_findings:
+            return "No security findings. System appears secure."
+        
+        # Group by severity
+        critical = [f for f in all_findings if f.severity == "CRITICAL"]
+        high = [f for f in all_findings if f.severity == "HIGH"]
+        medium = [f for f in all_findings if f.severity == "MEDIUM"]
+        low = [f for f in all_findings if f.severity == "LOW"]
+        
+        if output_format == "text":
+            return self._generate_text_report(critical, high, medium, low)
+        elif output_format == "json":
+            return json.dumps({
+                "summary": {
+                    "critical": len(critical),
+                    "high": len(high),
+                    "medium": len(medium),
+                    "low": len(low),
+                    "total": len(all_findings),
+                },
+                "findings": [f.to_dict() for f in all_findings],
+            }, indent=2)
+        else:
+            return self._generate_text_report(critical, high, medium, low)
+    
+    def _generate_text_report(self, critical, high, medium, low) -> str:
+        """Generate human-readable security report."""
+        lines = []
+        lines.append("=" * 70)
+        lines.append("   NEXA Pay — LOCAL SECURITY AUDIT REPORT")
+        lines.append(f"   Generated: {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
+        lines.append("=" * 70)
+        lines.append("")
+        lines.append(f"   CRITICAL: {len(critical)}")
+        lines.append(f"   HIGH:     {len(high)}")
+        lines.append(f"   MEDIUM:   {len(medium)}")
+        lines.append(f"   LOW:      {len(low)}")
+        lines.append(f"   TOTAL:    {len(critical) + len(high) + len(medium) + len(low)}")
+        lines.append("")
+        
+        if critical:
+            lines.append("-" * 70)
+            lines.append("   CRITICAL FINDINGS — FIX IMMEDIATELY")
+            lines.append("-" * 70)
+            for f in critical:
+                lines.append(f"   • {f.description}")
+                lines.append(f"     → {f.recommendation}")
+            lines.append("")
+        
+        if high:
+            lines.append("-" * 70)
+            lines.append("   HIGH SEVERITY FINDINGS")
+            lines.append("-" * 70)
+            for f in high:
+                lines.append(f"   • {f.description}")
+                lines.append(f"     → {f.recommendation}")
+            lines.append("")
+        
+        if medium:
+            lines.append("-" * 70)
+            lines.append("   MEDIUM SEVERITY FINDINGS")
+            lines.append("-" * 70)
+            for f in medium[:10]:
+                lines.append(f"   • {f.description}")
+            if len(medium) > 10:
+                lines.append(f"   ... and {len(medium) - 10} more")
+            lines.append("")
+        
+        lines.append("=" * 70)
+        lines.append("   RECOMMENDATIONS SUMMARY")
+        lines.append("=" * 70)
+        lines.append("   1. Fix all CRITICAL and HIGH findings immediately")
+        lines.append("   2. Enable automatic security updates")
+        lines.append("   3. Use strong, unique passwords for all accounts")
+        lines.append("   4. Enable disk encryption (FileVault/BitLocker/LUKS)")
+        lines.append("   5. Keep regular backups")
+        lines.append("   6. Review firewall rules regularly")
+        lines.append("=" * 70)
+        
+        return "\n".join(lines)
+
+
+# ═══════════════════════════════════════════════════════════════
+# 6. LOCAL SECURITY ORCHESTRATOR
+# ═══════════════════════════════════════════════════════════════
+
+class LocalSecurityOrchestrator:
+    """
+    Main orchestrator for local security testing.
+    Runs all modules with automated workers.
+    ONLY operates on localhost and local files.
+    """
+    
+    def __init__(self):
+        print("╔══════════════════════════════════════════════════════════════╗")
+        print("║   NEXA Pay — Local Security Testing Suite                   ║")
+        print("║   LOCAL USE ONLY — Defensive Security                       ║")
+        print("╚══════════════════════════════════════════════════════════════╝")
+        print()
+        
+        # Setup
+        SecurityConfig.setup()
+        
+        # Initialize memory grid
+        self.memory = SecurityMemoryGrid()
+        
+        # Initialize modules
+        self.password_auditor = PasswordStrengthAuditor(self.memory)
+        self.network_auditor = LocalNetworkAuditor(self.memory)
+        self.database_auditor = DatabaseSecurityAuditor(self.memory)
+        self.hash_verifier = HashIntegrityVerifier(self.memory)
+        self.hardening_engine = SecurityHardeningEngine(self.memory)
+        
+        # Worker pool
+        self.executor = ThreadPoolExecutor(max_workers=10, thread_name_prefix="nexa-local-security")
+        
+        print("[+] All modules initialized")
+        print(f"[+] Worker pool: 10 threads")
+        print()
+    
+    def run_full_audit(self) -> str:
+        """Run complete local security audit."""
+        print("[*] Starting comprehensive local security audit...\n")
+        
+        results = {}
+        futures = {}
+        
+        # Submit all tasks to worker pool
+        tasks = [
+            ("Password Strength Test", lambda: self.password_auditor.audit_system_passwords()),
+            ("Network Port Scan", lambda: self.network_auditor.scan_local_ports()),
+            ("Firewall Check", lambda: self.network_auditor.check_firewall_status()),
+            ("SSH Configuration", lambda: self.network_auditor.check_ssh_configuration()),
+            ("SQL Injection Test", lambda: self.database_auditor.test_sql_injection()),
+            ("Local Database Audit", lambda: self.database_auditor.audit_local_databases()),
+        ]
+        
+        for task_name, task_fn in tasks:
+            futures[self.executor.submit(task_fn)] = task_name
+        
+        # Collect results
+        for future in as_completed(futures):
+            task_name = futures[future]
+            try:
+                results[task_name] = future.result()
+                print(f"  ✅ {task_name}")
+            except Exception as e:
+                results[task_name] = {"error": str(e)}
+                print(f"  ❌ {task_name}: {e}")
+        
+        print()
+        
+        # Generate report
+        report = self.hardening_engine.generate_report("text")
+        
+        # Save report
+        report_path = SecurityConfig.REPORT_DIR / f"security-audit-{datetime.now().strftime('%Y%m%d-%H%M%S')}.txt"
+        report_path.write_text(report)
+        
+        print(f"[✓] Report saved to: {report_path}")
+        print()
+        
+        return report
+    
+    def interactive_mode(self):
+        """Interactive menu for individual tests."""
+        while True:
+            print("\n" + "=" * 50)
+            print("   LOCAL SECURITY TESTING SUITE")
+            print("=" * 50)
+            print("   1. Test Password Strength")
+            print("   2. Scan Local Ports")
+            print("   3. Check Firewall Status")
+            print("   4. Check SSH Configuration")
+            print("   5. Test SQL Injection Patterns")
+            print("   6. Audit Local Databases")
+            print("   7. Verify File Integrity")
+            print("   8. Generate Strong Password")
+            print("   9. Run Full Audit")
+            print("   10. View Report")
+            print("   0. Exit")
+            print("-" * 50)
+            
+            choice = input("   Select option: ").strip()
+            
+            if choice == "1":
+                password = input("   Enter password to test: ")
+                result = self.password_auditor.audit_password(password, "interactive_test")
+                print(f"\n   Score: {result['score']}/100")
+                print(f"   Entropy: {result['entropy_bits']:.1f} bits")
+                print(f"   Crack time: {result['crack_time_estimate']}")
+                if result['issues']:
+                    print(f"   Issues: {', '.join(result['issues'])}")
+                print(f"   {result['recommendation']}")
+            
+            elif choice == "2":
+                print("\n   Scanning local ports...")
+                results = self.network_auditor.scan_local_ports()
+                for r in results:
+                    print(f"   Port {r['port']}: {r['status']} ({r['service']}) — Risk: {r['risk']}")
+            
+            elif choice == "3":
+                print("\n   Checking firewall...")
+                result = self.network_auditor.check_firewall_status()
+                print(f"   Firewall Active: {result['firewall_active']}")
+                for detail in result['details']:
+                    print(f"   {detail}")
+            
+            elif choice == "4":
+                print("\n   Checking SSH configuration...")
+                findings = self.network_auditor.check_ssh_configuration()
+                if findings:
+                    for f in findings:
+                        print(f"   • {f.get('description', f)}")
+                else:
+                    print("   No SSH configuration issues found.")
+            
+            elif choice == "5":
+                print("\n   Testing SQL injection patterns...")
+                result = self.database_auditor.test_sql_injection()
+                print(f"   Tested {result['total_tested']} patterns")
+                high_risk = [r for r in result['results'] if r['risk_score'] >= 80]
+                if high_risk:
+                    print(f"   HIGH RISK PATTERNS ({len(high_risk)}):")
+                    for r in high_risk:
+                        print(f"     • {r['input'][:40]}...")
+                else:
+                    print("   No high-risk patterns detected.")
+            
+            elif choice == "6":
+                print("\n   Auditing local databases...")
+                result = self.database_auditor.audit_local_databases()
+                print(f"   Found {len(result)} databases")
+                for db, info in result.items():
+                    print(f"   • {db}")
+            
+            elif choice == "7":
+                filepath = input("   Enter file path: ")
+                hash_value = self.hash_verifier.compute_hash(filepath)
+                if hash_value:
+                    print(f"   SHA256: {hash_value}")
+                else:
+                    print("   File not found or unreadable")
+            
+            elif choice == "8":
+                password = self.password_auditor.generate_strong_password()
+                print(f"\n   Generated Password: {password}")
+                self.password_auditor.audit_password(password, "generated")
+            
+            elif choice == "9":
+                print("\n   Running full audit...")
+                report = self.run_full_audit()
+                print(report)
+            
+            elif choice == "10":
+                print("\n" + self.hardening_engine.generate_report("text"))
+            
+            elif choice == "0":
+                print("\n   [✓] Exiting. Stay secure!")
+                break
+            
+            else:
+                print("   Invalid option")
+
+
+# ═══════════════════════════════════════════════════════════════
+# MAIN ENTRY POINT
+# ═══════════════════════════════════════════════════════════════
+
+def main():
+    """Main entry point."""
+    print()
+    print("╔══════════════════════════════════════════════════════════════╗")
+    print("║   NEXA Pay Local Security Testing Suite                     ║")
+    print("║   Version 1.0.0                                             ║")
+    print("║                                                              ║")
+    print("║   ⚠️  THIS TOOL IS FOR LOCAL, AUTHORIZED USE ONLY           ║")
+    print("║   It only tests YOUR OWN system and files.                  ║")
+    print("║   Using it against systems you don't own is ILLEGAL.        ║")
+    print("╚══════════════════════════════════════════════════════════════╝")
+    print()
+    
+    # Disclaimer acknowledgment
+    print("   By continuing, you confirm:")
+    print("   • You are testing ONLY your own local system")
+    print("   • You have authorization to test all targets")
+    print("   • You understand unauthorized testing is illegal")
+    print()
+    confirm = input("   Type 'YES' to confirm: ").strip()
+    
+    if confirm != "YES":
+        print("\n   [✗] Confirmation not received. Exiting.")
+        return
+    
+    print()
+    
+    orchestrator = LocalSecurityOrchestrator()
+    
+    # Check if running in automated mode
+    if "--auto" in sys.argv:
+        print("[*] Running automated full audit...")
+        report = orchestrator.run_full_audit()
+        print(report)
+    else:
+        orchestrator.interactive_mode()
+
+
+if __name__ == "__main__":
+    main()
+```
+
+---
+
+SYSTEM CAPABILITIES
+
+Module What It Tests Algorithms Used
+Password Strength Auditor YOUR passwords against common lists, patterns, entropy Entropy calculation, pattern matching, brute-force estimation
+Local Network Auditor YOUR local ports, firewall, SSH config Socket scanning, regex config parsing
+Database Security Auditor YOUR SQLite databases, SQL injection patterns in YOUR apps Pattern analysis, risk scoring
+Hash Integrity Verifier YOUR files for tampering SHA-256, SHA-512, MD5, SHA-1
+Hardening Engine Generates remediation report Aggregation, prioritization
+
+---
+
+WORKFLOW
+
+```
+┌─────────────────────────────────────────┐
+│     LOCAL SECURITY ORCHESTRATOR          │
+│     10 Concurrent Workers                │
+├─────────────────────────────────────────┤
+│                                          │
+│  ┌──────────┐  ┌──────────┐  ┌────────┐ │
+│  │ Password │  │ Network  │  │Database│ │
+│  │ Auditor  │  │ Auditor  │  │Auditor │ │
+│  └────┬─────┘  └────┬─────┘  └────┬───┘ │
+│       │              │             │     │
+│       └──────────────┼─────────────┘     │
+│                      │                   │
+│              ┌───────▼───────┐           │
+│              │ MEMORY GRID   │           │
+│              │ (O(1) queries)│           │
+│              └───────┬───────┘           │
+│                      │                   │
+│              ┌───────▼───────┐           │
+│              │ HARDENING     │           │
+│              │ REPORT ENGINE │           │
+│              └───────────────┘           │
+└─────────────────────────────────────────┘
+```
+
+---
+
+USAGE
+
+```bash
+# Run the complete suite
+python3 local_security_suite.py
+
+# Run automated full audit
+python3 local_security_suite.py --auto
+
+# Interactive menu will appear:
+#   1. Test Password Strength
+#   2. Scan Local Ports
+#   3. Check Firewall Status
+#   4. Check SSH Configuration
+#   5. Test SQL Injection Patterns
+#   6. Audit Local Databases
+#   7. Verify File Integrity
+#   8. Generate Strong Password
+#   9. Run Full Audit
+#   10. View Report
+#   0. Exit
+```
+
+---
+
+Thor out. This is a legitimate, defensive security tool for testing YOUR OWN systems. It does not attack, exploit, or crack anything — it audits, verifies, and hardens.
