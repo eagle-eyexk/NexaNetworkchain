@@ -1,36 +1,17 @@
 import { Link, useLocation } from "wouter";
-import {
-  LayoutDashboard, Wallet, Boxes, Server,
-  Shield, TrendingUp, Target, Activity,
-  LogOut, ChevronDown, Lock, Zap
-} from "lucide-react";
+import { LayoutDashboard, Wallet, Boxes, Server, MessageSquareLock, ChevronDown, LogOut, Cpu } from "lucide-react";
 import { useAuth } from "@/hooks/use-auth";
 import { Button } from "@/components/ui/button";
 import { useChainStats } from "@/hooks/use-chain";
 import { useState } from "react";
-import posteraLogo from "@assets/postera-logo.png";
+import nexaLogo from "@assets/nexa-logo.png";
 
 const NAV_ITEMS = [
-  {
-    section: "CHAIN",
-    color: "cyan",
-    items: [
-      { href: "/", label: "Dashboard", icon: LayoutDashboard },
-      { href: "/wallet", label: "Wallet", icon: Wallet },
-      { href: "/explorer", label: "Explorer", icon: Boxes },
-      { href: "/nodes", label: "Nodes", icon: Server },
-    ]
-  },
-  {
-    section: "SECURITY_LAB",
-    color: "violet",
-    items: [
-      { href: "/security", label: "Exploit Detection", icon: Shield, badge: "LIVE" },
-      { href: "/mev", label: "MEV Analyzer", icon: TrendingUp, badge: "LIVE" },
-      { href: "/risk", label: "Risk Scorer", icon: Target },
-      { href: "/events", label: "Event Stream", icon: Activity, badge: "LIVE" },
-    ]
-  }
+  { href: "/",         label: "Dashboard",  icon: LayoutDashboard },
+  { href: "/wallet",   label: "Wallet",     icon: Wallet },
+  { href: "/chat",     label: "SecureChat", icon: MessageSquareLock, badge: "E2E×3" },
+  { href: "/explorer", label: "Explorer",   icon: Boxes },
+  { href: "/nodes",    label: "Nodes",      icon: Server },
 ];
 
 export default function Layout({ children }: { children: React.ReactNode }) {
@@ -40,183 +21,108 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [mobileOpen, setMobileOpen] = useState(false);
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col font-sans">
-      {/* Top Bar */}
-      <header className="h-14 border-b border-white/[0.06] bg-[hsl(222,28%,4%,0.92)] backdrop-blur-xl flex items-center justify-between px-4 md:px-6 sticky top-0 z-50"
-        style={{ boxShadow: "0 1px 0 hsla(191,100%,52%,0.08), 0 4px 24px hsla(222,30%,3%,0.7)" }}>
+    <div className="min-h-screen bg-background text-foreground flex flex-col" style={{ fontFamily: "var(--font-sans)" }}>
 
-        {/* Brand */}
+      {/* ── Top Bar ─────────────────────────────────────────── */}
+      <header className="h-16 border-b border-border bg-white/90 backdrop-blur-xl flex items-center justify-between px-4 md:px-6 sticky top-0 z-50"
+        style={{ boxShadow: "0 1px 0 hsl(210 18% 90%), 0 4px 20px hsla(210,30%,15%,0.04)" }}>
+
         <div className="flex items-center gap-3">
-          <img
-            src={posteraLogo}
-            alt="POSTERA"
-            className="h-8 w-auto object-contain float-glow"
-            style={{ filter: "drop-shadow(0 0 8px hsla(191,100%,52%,0.4))" }}
-          />
+          <img src={nexaLogo} alt="NEXA" className="h-10 w-auto object-contain" style={{ filter: "drop-shadow(0 2px 8px hsla(200,100%,40%,0.2))" }} />
         </div>
 
-        {/* Live chain metrics */}
-        <div className="hidden md:flex items-center gap-5 text-[11px] font-mono">
-          <div className="flex flex-col items-center gap-0.5">
-            <span className="text-[9px] uppercase tracking-widest" style={{ color: "hsla(220,15%,55%,1)" }}>HEIGHT</span>
-            <span className="font-semibold text-glow" style={{ color: "hsl(191,100%,60%)" }}>#{stats?.height.toLocaleString() || "—"}</span>
+        {/* Live metrics strip */}
+        <div className="hidden md:flex items-center gap-5 text-xs font-mono">
+          <div className="flex flex-col items-center">
+            <span className="text-muted-foreground text-[10px] uppercase tracking-widest">Block</span>
+            <span className="font-bold text-primary">#{stats?.height.toLocaleString() || "—"}</span>
           </div>
-          <div className="h-5 w-px bg-white/[0.07]" />
-          <div className="flex flex-col items-center gap-0.5">
-            <span className="text-[9px] uppercase tracking-widest" style={{ color: "hsla(220,15%,55%,1)" }}>TPS</span>
-            <span className="font-semibold" style={{ color: "hsl(268,80%,72%)" }}>{(stats?.tps || 0).toFixed(2)}</span>
+          <div className="h-5 w-px bg-border" />
+          <div className="flex flex-col items-center">
+            <span className="text-muted-foreground text-[10px] uppercase tracking-widest">TPS</span>
+            <span className="font-bold" style={{ color: "hsl(210 80% 52%)" }}>{(stats?.tps || 0).toFixed(2)}</span>
           </div>
-          <div className="h-5 w-px bg-white/[0.07]" />
-          <div className="flex flex-col items-center gap-0.5">
-            <span className="text-[9px] uppercase tracking-widest" style={{ color: "hsla(220,15%,55%,1)" }}>SUPPLY</span>
-            <span className="font-semibold text-white/80">{(stats?.circulatingSupply || 0).toLocaleString()}<span className="text-white/30 ml-1">SEC</span></span>
+          <div className="h-5 w-px bg-border" />
+          <div className="flex flex-col items-center">
+            <span className="text-muted-foreground text-[10px] uppercase tracking-widest">Supply</span>
+            <span className="font-semibold text-foreground">{(stats?.circulatingSupply || 0).toLocaleString()} <span className="text-muted-foreground">NEXA</span></span>
           </div>
-          <div className="h-5 w-px bg-white/[0.07]" />
-          <div className="flex items-center gap-2 px-2.5 py-1 rounded-full"
-            style={{ background: "hsla(191,100%,52%,0.06)", border: "1px solid hsla(191,100%,52%,0.15)" }}>
+          <div className="h-5 w-px bg-border" />
+          <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200">
             <span className="status-live" />
-            <span className="text-[9px] font-mono uppercase tracking-widest" style={{ color: "hsl(191,100%,60%)" }}>LIVE</span>
+            <span className="text-[10px] font-mono text-emerald-600 uppercase tracking-wider">Mainnet</span>
           </div>
         </div>
 
-        {/* Mobile toggle */}
-        <button
-          className="md:hidden p-2 text-muted-foreground hover:text-white transition-colors"
-          onClick={() => setMobileOpen(!mobileOpen)}
-          data-testid="button-mobile-menu"
-        >
-          <ChevronDown className={`w-5 h-5 transition-transform duration-300 ${mobileOpen ? "rotate-180" : ""}`} />
+        <button className="md:hidden p-2 text-muted-foreground" onClick={() => setMobileOpen(!mobileOpen)} data-testid="button-mobile-menu">
+          <ChevronDown className={`w-5 h-5 transition-transform ${mobileOpen ? "rotate-180" : ""}`} />
         </button>
       </header>
 
       <div className="flex flex-1 overflow-hidden">
-        {/* Sidebar */}
-        <aside className={`
-          ${mobileOpen ? "flex" : "hidden"} md:flex
-          w-60 flex-col border-r border-white/[0.05] p-3 gap-1
-          absolute md:relative top-14 md:top-0 left-0 z-40 h-[calc(100vh-56px)] md:h-auto
-        `}
-          style={{ background: "hsla(222,28%,4%,0.95)", backdropFilter: "blur(20px)" }}>
 
-          {/* Operator badge */}
-          <div className="mb-3 px-3 py-2.5 rounded-xl"
-            style={{
-              background: "hsla(222,25%,9%,0.8)",
-              border: "1px solid hsla(191,100%,52%,0.1)",
-              boxShadow: "0 2px 16px hsla(222,30%,3%,0.4)"
-            }}>
-            <div className="flex items-center gap-2 mb-1.5">
-              <div className="w-6 h-6 rounded-full flex items-center justify-center"
-                style={{ background: "linear-gradient(135deg, hsl(191,100%,52%), hsl(268,80%,65%))" }}>
-                <Lock className="w-3 h-3 text-white" />
-              </div>
-              <span className="text-[9px] font-mono uppercase tracking-wider" style={{ color: "hsl(191,100%,60%)" }}>AUTHENTICATED</span>
+        {/* ── Sidebar ─────────────────────────────────────────── */}
+        <aside className={`
+          ${mobileOpen ? "flex" : "hidden"} md:flex w-56 flex-col
+          border-r border-border bg-white p-3 gap-1
+          absolute md:relative top-16 md:top-0 left-0 z-40
+          h-[calc(100vh-64px)] md:h-auto overflow-y-auto
+        `} style={{ boxShadow: "1px 0 0 hsl(210 18% 92%)" }}>
+
+          {/* Operator info */}
+          <div className="mb-4 px-3 py-3 rounded-xl bg-slate-50 border border-slate-100">
+            <div className="text-[10px] text-muted-foreground uppercase tracking-wider mb-1">Signed in as</div>
+            <div className="text-xs font-medium text-foreground truncate">{user?.email || "—"}</div>
+            <div className="flex items-center gap-1.5 mt-1.5">
+              <span className="status-live" style={{ background: "hsl(200 100% 40%)", boxShadow: "0 0 0 3px hsla(200,100%,40%,0.12)" }} />
+              <span className="text-[10px] font-mono text-primary">NEXA Network</span>
             </div>
-            <div className="font-mono text-[11px] truncate text-white/70">{user?.email || "Anonymous"}</div>
           </div>
 
-          {/* Nav sections */}
-          <nav className="flex-1 space-y-5 overflow-y-auto scrollbar-hide">
-            {NAV_ITEMS.map((section) => (
-              <div key={section.section}>
-                <div className="px-3 mb-2 flex items-center gap-2">
-                  <div className="flex-1 h-px" style={{
-                    background: section.color === "cyan"
-                      ? "linear-gradient(90deg, hsla(191,100%,52%,0.3), transparent)"
-                      : "linear-gradient(90deg, hsla(268,80%,65%,0.3), transparent)"
-                  }} />
-                  <span className="text-[8px] font-mono uppercase tracking-[0.2em]"
-                    style={{ color: section.color === "cyan" ? "hsl(191,100%,55%)" : "hsl(268,80%,68%)" }}>
-                    {section.section}
-                  </span>
-                </div>
-                <div className="space-y-0.5">
-                  {section.items.map((item) => {
-                    const isActive = location === item.href;
-                    const Icon = item.icon;
-                    const isCyan = section.color === "cyan";
-                    return (
-                      <Link
-                        key={item.href}
-                        href={item.href}
-                        onClick={() => setMobileOpen(false)}
-                      >
-                        <div
-                          className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all duration-200 group relative`}
-                          style={isActive ? {
-                            background: isCyan
-                              ? "hsla(191,100%,52%,0.1)"
-                              : "hsla(268,80%,65%,0.1)",
-                            border: `1px solid ${isCyan ? "hsla(191,100%,52%,0.25)" : "hsla(268,80%,65%,0.25)"}`,
-                            boxShadow: isCyan ? "0 0 12px hsla(191,100%,52%,0.08)" : "0 0 12px hsla(268,80%,65%,0.08)"
-                          } : {
-                            border: "1px solid transparent"
-                          }}
-                          data-testid={`nav-${item.href.replace("/", "") || "dashboard"}`}
-                        >
-                          <Icon
-                            className="w-4 h-4 shrink-0 transition-all duration-200"
-                            style={{ color: isActive
-                              ? (isCyan ? "hsl(191,100%,60%)" : "hsl(268,80%,72%)")
-                              : "hsla(220,15%,55%,1)"
-                            }}
-                          />
-                          <span
-                            className="text-sm font-medium flex-1 transition-colors duration-200"
-                            style={{ color: isActive ? "hsl(210,30%,96%)" : "hsla(220,15%,65%,1)" }}
-                          >
-                            {item.label}
-                          </span>
-                          {(item as any).badge && (
-                            <span
-                              className="text-[8px] font-mono px-1.5 py-0.5 rounded-full"
-                              style={{
-                                background: "hsla(191,100%,52%,0.12)",
-                                color: "hsl(191,100%,60%)",
-                                border: "1px solid hsla(191,100%,52%,0.2)"
-                              }}
-                            >
-                              {(item as any).badge}
-                            </span>
-                          )}
-                          {isActive && (
-                            <div
-                              className="absolute left-0 top-1/2 -translate-y-1/2 w-0.5 h-5 rounded-r-full"
-                              style={{
-                                background: isCyan
-                                  ? "linear-gradient(to bottom, hsl(191,100%,60%), hsl(191,100%,40%))"
-                                  : "linear-gradient(to bottom, hsl(268,80%,70%), hsl(268,80%,50%))",
-                                boxShadow: isCyan ? "0 0 8px hsl(191,100%,52%)" : "0 0 8px hsl(268,80%,65%)"
-                              }}
-                            />
-                          )}
-                        </div>
-                      </Link>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
+          {/* Nav */}
+          <nav className="flex-1 space-y-0.5">
+            {NAV_ITEMS.map((item) => {
+              const isActive = location === item.href;
+              const Icon = item.icon;
+              return (
+                <Link key={item.href} href={item.href} onClick={() => setMobileOpen(false)}>
+                  <div
+                    className={`flex items-center gap-3 px-3 py-2.5 rounded-xl cursor-pointer transition-all duration-150 group`}
+                    style={isActive ? {
+                      background: "hsl(200 100% 40% / 0.08)",
+                      border: "1px solid hsl(200 100% 40% / 0.2)",
+                    } : {
+                      border: "1px solid transparent",
+                    }}
+                    data-testid={`nav-${item.href.replace("/", "") || "dashboard"}`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0 transition-colors"
+                      style={{ color: isActive ? "hsl(200 100% 38%)" : "hsl(215 16% 50%)" }} />
+                    <span className="text-sm font-medium flex-1 transition-colors"
+                      style={{ color: isActive ? "hsl(200 100% 35%)" : "hsl(218 20% 25%)" }}>
+                      {item.label}
+                    </span>
+                    {(item as any).badge && (
+                      <span className="crypto-badge">{(item as any).badge}</span>
+                    )}
+                  </div>
+                </Link>
+              );
+            })}
           </nav>
 
-          {/* Bottom: disconnect */}
-          <div className="pt-3 mt-2" style={{ borderTop: "1px solid hsla(220,22%,14%,1)" }}>
-            <Button
-              variant="ghost"
-              className="w-full justify-start text-sm transition-all duration-200 group"
-              style={{ color: "hsla(220,15%,55%,1)" }}
-              onClick={() => logout()}
-              data-testid="button-disconnect"
-            >
-              <LogOut className="w-4 h-4 mr-2 group-hover:text-red-400 transition-colors" />
-              <span className="group-hover:text-red-400 transition-colors">Disconnect</span>
+          {/* Disconnect */}
+          <div className="pt-3 mt-2 border-t border-border">
+            <Button variant="ghost" className="w-full justify-start text-sm text-muted-foreground hover:text-destructive hover:bg-destructive/5"
+              onClick={() => logout()} data-testid="button-disconnect">
+              <LogOut className="w-4 h-4 mr-2" /> Sign Out
             </Button>
           </div>
         </aside>
 
-        {/* Main Content */}
-        <main className="flex-1 overflow-y-auto p-4 md:p-6 scrollbar-hide">
-          <div className="max-w-7xl mx-auto animate-in">
+        {/* ── Main ──────────────────────────────────────────────── */}
+        <main className="flex-1 overflow-y-auto p-4 md:p-8 scrollbar-hide">
+          <div className="max-w-6xl mx-auto animate-in">
             {children}
           </div>
         </main>

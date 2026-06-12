@@ -1,1 +1,3 @@
 - [Secure Chain project](secure-chain.md) — key bugs, DB setup, system address bypass for faucet/genesis in blockchain engine
+- [Replit Auth user ID](replit-auth-userid.md) — user ID is at `(req.user as any).claims?.sub`, NOT `.id`
+- [NEXA shared routes shape](shared-routes-shape.md) — `api.nodes` does not exist; only chain/wallet/faucet defined in shared/routes.ts; use literal path strings for everything else
