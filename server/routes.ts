@@ -150,7 +150,7 @@ export async function registerRoutes(
 
   app.get(api.wallet.me.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const userId = (req.user as any).id;
+    const userId = (req.user as any).claims?.sub;
     const wallet = await storage.getWalletByUserId(userId);
     if (!wallet) return res.sendStatus(404);
     res.json(wallet);
@@ -158,7 +158,7 @@ export async function registerRoutes(
 
   app.post(api.wallet.create.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const userId = (req.user as any).id;
+    const userId = (req.user as any).claims?.sub;
 
     const existing = await storage.getWalletByUserId(userId);
     if (existing) return res.status(409).json({ message: "Wallet already exists" });
@@ -174,7 +174,7 @@ export async function registerRoutes(
   // Auto-provision wallet on login (called by frontend after auth)
   app.post("/api/wallet/autoprovision", async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const userId = (req.user as any).id;
+    const userId = (req.user as any).claims?.sub;
     try {
       const result = await provisionWallet(userId);
       res.json(result);
@@ -185,7 +185,7 @@ export async function registerRoutes(
 
   app.post(api.wallet.transfer.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const userId = (req.user as any).id;
+    const userId = (req.user as any).claims?.sub;
     const fromWallet = await storage.getWalletByUserId(userId);
     if (!fromWallet) return res.status(400).json({ message: "No wallet found" });
 
@@ -208,7 +208,7 @@ export async function registerRoutes(
 
   app.get(api.wallet.transactions.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const userId = (req.user as any).id;
+    const userId = (req.user as any).claims?.sub;
     const wallet = await storage.getWalletByUserId(userId);
     if (!wallet) return res.json([]);
     const txs = await storage.getTransactionsByAddress(wallet.address);
@@ -221,7 +221,7 @@ export async function registerRoutes(
 
   app.post(api.faucet.drip.path, async (req, res) => {
     if (!req.isAuthenticated()) return res.sendStatus(401);
-    const userId = (req.user as any).id;
+    const userId = (req.user as any).claims?.sub;
     const wallet = await storage.getWalletByUserId(userId);
     if (!wallet) return res.status(400).json({ message: "Create a wallet first" });
 

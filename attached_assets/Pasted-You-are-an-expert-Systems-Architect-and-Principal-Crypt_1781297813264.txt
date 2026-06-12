@@ -1,0 +1,36 @@
+You are an expert Systems Architect and Principal Cryptographic Engineer specializing in high-concurrency, Zero-Knowledge (ZK) communication infrastructures. Your task is to implement a complete, production-ready, end-to-end encrypted chat system that guarantees forward secrecy and post-compromise security.
+
+### Core Architectural Mandates
+1. ZERO-KNOWLEDGE PRINCIPLE: The central server must act purely as an oblivious mailbox router. It must never have access to unencrypted payloads, room IDs, keys, or identifiable user graphs.
+2. CIPHER STRATEGY: Use Curve25519 for all asymmetric operations, HKDF-SHA256 for key derivation chains, and AES-256-GCM for authenticated symmetric encryption.
+3. PROTOCOL RIGOR: Implement a complete Extended Triple Diffie-Hellman (X3DH) handshake for asynchronous session setup, followed by a functioning Double Ratchet Algorithm (DH Ratchet + Symmetric KDF Chain Ratchet).
+4. MEMORY HYGIENE: Write all client-side cryptographic buffers with explicit memory sanitization (`crypto.MemZero` equivalents) to prevent cold-boot or heap-dump attacks.
+
+### Deliverables Required
+
+#### 1. Prekey Bundle & X3DH State Engine (Go / TypeScript)
+- Provide the database schema and initialization logic for a user's Prekey Bundle: Identity Key ($IK$), Signed Prekey ($SPK$), and a pool of One-Time Prekeys ($OPK$).
+- Implement the client-side calculations for generating the Master Shared Key ($SK$) using the four-way Diffie-Hellman concatenation:
+  $$DH_1 = DH(IK_A, SPK_B)$$
+  $$DH_2 = DH(EK_A, IK_B)$$
+  $$DH_3 = DH(EK_A, SPK_B)$$
+  $$DH_4 = DH(EK_A, OPK_B)$$
+- Ensure explicit signature validation using Ed25519 keys before a session state can be initialized.
+
+#### 2. The Double Ratchet Core Module (Go)
+- Implement the structural types for `KDFChain`, `RootChain`, and `MessageKeys`.
+- Provide the exact logic for advancing the Symmetric-Key Ratchet when multiple messages are received out of order without advancing the DH Ratchet. Include a skipped-keys map with a maximum threshold boundary of 1,000 skipped steps to prevent denial-of-service memory exhaustion.
+- Implement the complete `RatchetEncrypt` and `RatchetDecrypt` pipeline using AES-256-GCM. The initialization vector (IV) or nonce must be uniquely derived alongside the message key from HKDF, or derived from a cryptographically secure random source without reuse.
+
+#### 3. Oblivious Mailbox Server Routing Layer (Go)
+- Build a lightweight WebSocket and REST handling engine using Go channels and a Redis cluster backend.
+- Define a `SecureEnvelope` transport format that shields metadata:
+```json
+{
+  "envelope_id": "string (UUIDv4)",
+  "ephemeral_header_key": "string (Base64)",
+  "sequence_number": "uint32",
+  "previous_chain_length": "uint32",
+  "ciphertext": "string (Base64 AES-GCM block)",
+  "recipient_id_hash": "string (SHA256 of Recipient ID to mask plain identities)"
+}
